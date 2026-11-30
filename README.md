@@ -442,6 +442,42 @@ an endpoint this package has never heard of, because every paginated endpoint in
 core, first-party add-on, third-party add-on — builds its pagination block with the same
 `AbstractController::getPaginationData()`.
 
+### Something on every request
+
+**An add-on that wants a header on every call overrides `prepareRequest()`.** A licensing
+add-on that logs which board checked in, or one that signs each body, needs the same thing
+added to every request an `Endpoint` sends. Every helper passes its finished request,
+body and credential attached, through this one method, so there is nothing to override
+helper by helper:
+
+```php
+use Psr\Http\Message\RequestInterface;
+
+final class Licensing extends Endpoint
+{
+    private ?string $boardUrl = null;
+
+    public function forBoard(string $boardUrl): static
+    {
+        $copy = clone $this;
+        $copy->boardUrl = $boardUrl;
+
+        return $copy;
+    }
+
+    protected function prepareRequest(RequestInterface $request): RequestInterface
+    {
+        return $this->boardUrl === null ? $request : $request->withHeader('X-Board-Url', $this->boardUrl);
+    }
+}
+
+$xf->endpoint(Licensing::class)->forBoard('https://customer.example.org')->check($productId);
+```
+
+The value goes on a copy because `Client::endpoint()` hands every caller the same instance,
+and one caller's board must not become everybody's. Leave `Content-Type` alone: the
+connection writes it exactly as XenForo compares it.
+
 ## Entities
 
 The 33 entity classes under `Hampel\XenForo\Api\Generated\Schema` are generated from

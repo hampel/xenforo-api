@@ -10,6 +10,7 @@ use Hampel\XenForo\Api\Exception\NotFoundException;
 use Hampel\XenForo\Api\Result\ApiResponse;
 use Hampel\XenForo\Api\Result\Page;
 use Hampel\XenForo\Api\Upload;
+use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
@@ -44,6 +45,11 @@ use Psr\Log\NullLogger;
  * Every list endpoint in XenForo - core, first-party add-on, third-party add-on - returns
  * the same pagination block, so paginate() and each() work for an endpoint this package
  * has never heard of.
+ *
+ * AN ADD-ON THAT WANTS SOMETHING ON EVERY REQUEST - a header naming the calling board, a
+ * signature over the body - overrides prepareRequest(). Every helper below passes its
+ * finished request through it, so one method covers GET, POST, PUT, uploads, raw downloads
+ * and DELETE alike, and a helper added here later is covered without the subclass knowing.
  */
 abstract class Endpoint
 {
@@ -65,7 +71,7 @@ abstract class Endpoint
      */
     protected function apiGet(string $path, array $query = []): ApiResponse
     {
-        return $this->connection->get($path, $query);
+        return $this->connection->send($this->prepareRequest($this->connection->request('GET', $path, $query)));
     }
 
     /**
@@ -74,7 +80,9 @@ abstract class Endpoint
      */
     protected function apiPost(string $path, array $payload = [], array $query = []): ApiResponse
     {
-        return $this->connection->post($path, $payload, $query);
+        return $this->connection->send($this->prepareRequest(
+            $this->connection->withForm($this->connection->request('POST', $path, $query), $payload)
+        ));
     }
 
     /**
@@ -83,7 +91,9 @@ abstract class Endpoint
      */
     protected function apiPut(string $path, array $payload = [], array $query = []): ApiResponse
     {
-        return $this->connection->put($path, $payload, $query);
+        return $this->connection->send($this->prepareRequest(
+            $this->connection->withForm($this->connection->request('PUT', $path, $query), $payload)
+        ));
     }
 
     /**
@@ -97,7 +107,7 @@ abstract class Endpoint
      */
     protected function apiGetRaw(string $path, array $query = []): ResponseInterface
     {
-        return $this->connection->getRaw($path, $query);
+        return $this->connection->sendRaw($this->prepareRequest($this->connection->request('GET', $path, $query)));
     }
 
     /**
@@ -113,7 +123,9 @@ abstract class Endpoint
      */
     protected function apiUpload(string $path, array $payload, array $files, array $query = []): ApiResponse
     {
-        return $this->connection->postMultipart($path, $payload, $files, $query);
+        return $this->connection->send($this->prepareRequest(
+            $this->connection->withMultipart($this->connection->request('POST', $path, $query), $payload, $files)
+        ));
     }
 
     /**
@@ -125,7 +137,34 @@ abstract class Endpoint
      */
     protected function apiDelete(string $path, array $query = [], array $payload = []): ApiResponse
     {
-        return $this->connection->delete($path, $payload, $query);
+        $request = $this->connection->request('DELETE', $path, $query);
+
+        return $this->connection->send($this->prepareRequest(
+            $payload === [] ? $request : $this->connection->withForm($request, $payload)
+        ));
+    }
+
+    /**
+     * The last look at every request this endpoint sends, after its body is attached and
+     * before it goes. Returns it unchanged here; a subclass overrides it to add what its
+     * add-on requires on every call:
+     *
+     *     protected function prepareRequest(RequestInterface $request): RequestInterface
+     *     {
+     *         return $request->withHeader('X-Board-Url', $this->boardUrl);
+     *     }
+     *
+     * It sees the finished request, so a signature can cover the body. It must hand back a
+     * request rather than send one, and it should leave Content-Type alone: Connection
+     * writes that header itself, for the reason given on Connection::FORM_CONTENT_TYPE.
+     *
+     * Client::endpoint() memoises one instance per class, so anything this reads from the
+     * object is shared by every caller of that class. A per-caller value belongs on a copy -
+     * a `with...()` that clones - not on the shared instance.
+     */
+    protected function prepareRequest(RequestInterface $request): RequestInterface
+    {
+        return $request;
     }
 
     /**

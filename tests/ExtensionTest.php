@@ -9,7 +9,9 @@ use Hampel\XenForo\Api\Endpoint\Users;
 use Hampel\XenForo\Api\Exception\EndpointNotFoundException;
 use Hampel\XenForo\Api\Exception\InvalidArgumentException;
 use Hampel\XenForo\Api\Exception\NotFoundException;
+use Hampel\XenForo\Api\Tests\Fixture\BoardIdentified;
 use Hampel\XenForo\Api\Tests\Fixture\UserFindCriteria;
+use PHPUnit\Framework\Attributes\DataProvider;
 
 /**
  * The extension point, exercised the way a consumer would use it.
@@ -93,6 +95,63 @@ final class ExtensionTest extends TestCase
         $this->client->pushError(404, [['code' => 'requested_page_not_found']]);
 
         $this->assertNull($this->xenforo()->endpoint(UserFindCriteria::class)->find(['email' => 'nobody@example.com']));
+    }
+
+    /**
+     * @return iterable<string, array{string, string, string}>
+     */
+    public static function helpers(): iterable
+    {
+        yield 'apiGet' => ['get', 'GET', 'https://forum.example.com/api/licensing/check?product=7'];
+        yield 'apiPost' => ['post', 'POST', 'https://forum.example.com/api/licensing/activate'];
+        yield 'apiPut' => ['put', 'PUT', 'https://forum.example.com/api/licensing/7'];
+        yield 'apiGetRaw' => ['raw', 'GET', 'https://forum.example.com/api/licensing/7/download'];
+        yield 'apiUpload' => ['upload', 'POST', 'https://forum.example.com/api/licensing/7/proof'];
+        yield 'apiDelete' => ['delete', 'DELETE', 'https://forum.example.com/api/licensing/7?reason=gone'];
+    }
+
+    /**
+     * prepareRequest() is one override for an add-on that wants something on every call. It
+     * has to reach every helper, or a subclass is back to overriding them one by one and
+     * missing whichever it did not think of - and it has to see the finished request, so
+     * the body and Content-Type the helper attached are still there afterwards.
+     */
+    #[DataProvider('helpers')]
+    public function test_every_helper_passes_its_request_through_prepare_request(
+        string $call,
+        string $method,
+        string $uri,
+    ): void {
+        $this->client->pushJson(200, ['success' => true]);
+
+        $this->xenforo()->endpoint(BoardIdentified::class)->forBoard('https://customer.example.org')->{$call}();
+
+        $sent = $this->client->lastRequest();
+        $this->assertSame($method, $sent->getMethod());
+        $this->assertSame($uri, (string) $sent->getUri());
+        $this->assertSame('https://customer.example.org', $sent->getHeaderLine('X-Board-Url'));
+        $this->assertSame('test-api-key', $sent->getHeaderLine('XF-Api-Key'), 'The credential must survive the hook.');
+
+        if ($call !== 'get' && $call !== 'raw') {
+            $this->assertNotSame('', (string) $sent->getBody(), 'The body must be attached before the hook, not lost by it.');
+            $this->assertNotSame('', $sent->getHeaderLine('Content-Type'));
+        }
+    }
+
+    /**
+     * Client::endpoint() shares one instance per class, so a per-caller value set on a copy
+     * must not leak into the instance everybody else is handed.
+     */
+    public function test_a_prepared_copy_leaves_the_shared_instance_alone(): void
+    {
+        $this->client->pushJson(200, ['success' => true])->pushJson(200, ['success' => true]);
+        $xf = $this->xenforo();
+
+        $xf->endpoint(BoardIdentified::class)->forBoard('https://customer.example.org')->get();
+        $xf->endpoint(BoardIdentified::class)->get();
+
+        $this->assertSame('https://customer.example.org', $this->client->requests[0]->getHeaderLine('X-Board-Url'));
+        $this->assertFalse($this->client->requests[1]->hasHeader('X-Board-Url'));
     }
 
     /**

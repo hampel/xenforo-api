@@ -75,6 +75,11 @@ builds its pagination block with the same `AbstractController::getPaginationData
 
 `tests/Fixture/UserFindCriteria.php` is a worked example, modelled on a real add-on.
 
+An add-on that needs something on every request - a header naming the calling board, a
+signature - overrides `Endpoint::prepareRequest()`, which every helper passes its finished
+request through. `tests/Fixture/BoardIdentified.php` shows it, with the per-caller value on
+a clone because `Client::endpoint()` shares one instance per class.
+
 ## Facts about the XenForo API worth not rediscovering
 
 Each of these is asserted somewhere in `tests/` or `harness/`, so if one stops being true

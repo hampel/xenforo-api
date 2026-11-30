@@ -1,6 +1,12 @@
 CHANGELOG
 =========
 
+Unreleased
+----------
+
+* `Endpoint::prepareRequest()`: one override that sees every request an endpoint sends, for
+  an add-on that needs a header or a signature on each call
+
 1.2.3 (2026-10-24)
 ------------------
 
